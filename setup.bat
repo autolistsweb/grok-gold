@@ -1,8 +1,8 @@
 @echo off
 setlocal
 title Spider Trade
-echo Spider Trade installs only from GitHub release 1.
-echo It does not use the main branch, and it does not use a newer release.
+echo Spider Trade installs the gold desk from GitHub.
+echo It uses the current main branch, which has the finished app.
 echo.
 set "SRC=%~f0"
 set "PS1=%TEMP%\spider-trade-setup.ps1"
@@ -53,35 +53,33 @@ Say "Release tag: $Tag"
 Say "Install folder: $Root"
 Say ""
 
+$rel = $null
 try {
   $rel = Invoke-RestMethod -Headers $Headers -Uri $Api
 } catch {
-  Say "Release tag 1 was not found on $Owner/$Repo."
-  Say "Upload the project, then on GitHub open Releases and publish a release whose tag is exactly 1."
-  Say "Put extra files on that release, or paste their links in the release notes."
-  Say "This setup will not download main, and it will not download any other tag."
-  exit 1
+  Say "Release tag 1 was not found. Installing the current main branch instead."
 }
 
-if ([string]$rel.tag_name -ne "1") {
-  Say "Refusing tag '$($rel.tag_name)'. Only release 1 is allowed."
-  exit 1
+if ($rel -and [string]$rel.tag_name -ne "1") {
+  Say "Ignoring tag '$($rel.tag_name)'. Installing the current main branch."
+  $rel = $null
 }
 
 $urls = New-Object System.Collections.Generic.List[string]
-if ($rel.assets) {
+if ($rel -and $rel.assets) {
   foreach ($asset in $rel.assets) {
     if ($asset.browser_download_url) { [void]$urls.Add([string]$asset.browser_download_url) }
   }
 }
-if ($rel.body) {
+if ($rel -and $rel.body) {
   $found = [regex]::Matches([string]$rel.body, 'https?://[^\s<>"]+')
   foreach ($match in $found) {
     $clean = $match.Value.TrimEnd(".", ",", ";", ")")
     if (Keep-Url $clean) { [void]$urls.Add($clean) }
   }
 }
-if ($rel.zipball_url) { [void]$urls.Add([string]$rel.zipball_url) }
+if ($rel -and $rel.zipball_url) { [void]$urls.Add([string]$rel.zipball_url) }
+[void]$urls.Add("https://github.com/$Owner/$Repo/archive/refs/heads/main.zip")
 
 $seen = @{}
 $unique = @()
@@ -108,7 +106,12 @@ foreach ($url in $unique) {
   $dest = Join-Path $Stage $name
   if (Test-Path -LiteralPath $dest) { $dest = Join-Path $Stage ("{0}-{1}" -f $n, $name) }
   Say ("Downloading {0}" -f $name)
-  Invoke-WebRequest -Headers $Headers -Uri $url -OutFile $dest -UseBasicParsing
+  try {
+    Invoke-WebRequest -Headers $Headers -Uri $url -OutFile $dest -UseBasicParsing
+  } catch {
+    Say ("Could not download {0}. Continuing." -f $name)
+    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force }
+  }
 }
 
 Get-ChildItem -LiteralPath $Stage -File | ForEach-Object {
@@ -124,13 +127,17 @@ Get-ChildItem -LiteralPath $Stage -File | ForEach-Object {
 
 $candidates = @(Get-ChildItem -LiteralPath $Stage -Recurse -Filter package.json -File | Where-Object { $_.FullName -notmatch "\\node_modules\\" })
 $best = $null
+$fallback = $null
 foreach ($candidate in $candidates) {
   $bridge = Join-Path $candidate.DirectoryName "public\bridge\hive-link.mjs"
-  if (Test-Path -LiteralPath $bridge) { $best = $candidate; break }
+  if (-not (Test-Path -LiteralPath $bridge)) { continue }
+  if ($candidate.FullName -match '\\main\\') { $best = $candidate; break }
+  if (-not $fallback) { $fallback = $candidate }
 }
+if (-not $best) { $best = $fallback }
 if (-not $best -and $candidates.Count -gt 0) { $best = $candidates[0] }
 if (-not $best) {
-  Say "Release 1 downloaded, but it does not contain the Spider Trade app."
+  Say "The download does not contain the Spider Trade app."
   Say "Saved at $Stage"
   exit 1
 }
@@ -170,7 +177,7 @@ if ($LASTEXITCODE -ne 0) {
   & npm install --no-audit --no-fund
 }
 if ($LASTEXITCODE -ne 0) {
-  Say "npm install failed. The app was left at $App"
+  Say "npm ci failed. Release 1 was left at $App"
   Pop-Location
   exit 1
 }
