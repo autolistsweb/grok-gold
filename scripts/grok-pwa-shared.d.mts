@@ -28,6 +28,7 @@ export type OgSite = {
   description?: string;
   type?: string;
   card?: string;
+  image?: string;
   banner?: string;
   color?: string;
 };
