@@ -147,6 +147,8 @@ test("baked identity does not need a workspace filesystem", () => {
 });
 
 test("a public card file wins over a baked site without card=custom", () => {
+  // Deploy middleware always passes a baked `site`. If that snapshot missed
+  // the file, public/og.jpg must still beat the og.grok.me placeholder.
   const root = mkdtempSync(join(tmpdir(), "grok-og-card-"));
   mkdirSync(join(root, "public"));
   writeFileSync(join(root, "public/og.jpg"), "x");
@@ -536,4 +538,3 @@ test("vite plugin bakes og identity as a virtual module", () => {
   assert.match(plugin, /virtual:grok-og-identity/);
   assert.match(plugin, /snapshotOgIdentity/);
 });
-
