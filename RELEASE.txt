@@ -1,0 +1,17 @@
+Spider Trade installs only from GitHub release tag 1.
+
+1. Upload this project to https://github.com/autolistsweb/spider-trade
+   Do not upload node_modules. setup.bat installs those.
+2. On GitHub: Releases, then Draft a new release.
+   Tag must be exactly: 1
+   Publish that release. Do not use another tag.
+3. Optional: attach extra files to release 1, or paste download links in the release notes.
+4. Download setup.bat from the repository and run it.
+
+setup.bat downloads, in this order, and nothing else:
+- files attached to release 1
+- links written in the release 1 notes
+- the source archive GitHub freezes on tag 1
+
+It will not download main. It will not download a later release.
+It installs into %LOCALAPPDATA%\SpiderTrade, copies SwarmController.mq4 into each MetaTrader 4 Experts folder it finds, and starts the linker and the desk.
