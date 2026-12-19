@@ -32,8 +32,15 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { OG_SITE_REL_PATH, readOgSite, siteHasCustomCard } from "./grok-pwa-shared.mjs";
 
+// Over this, link scrapers (X card previews included) time out or skip the
+// image, so the card silently fails to unfurl. The og skill's JPEG contract
+// (ffmpeg -q:v 4, ~150-300 KB) exists precisely to stay under it.
 export const MAX_CARD_BYTES = 600 * 1024;
+
+// Written by the brand task while it generates, removed when it finishes.
 export const OG_PENDING_REL_PATH = ".grok/og-pending";
+// A Stop mid-generation leaves the marker behind, so the demotion expires
+// instead of hiding a missing card forever on that workspace.
 export const OG_PENDING_MAX_AGE_MS = 10 * 60 * 1000;
 
 export function siteDeclaresOgTypeGame(site) {
@@ -49,6 +56,13 @@ export function ogPendingActive(workspaceRoot, now = Date.now()) {
   }
 }
 
+/**
+ * What the parent's gates see. The brand pass may still be generating when a
+ * gate runs, and "missing" would send the agent to redo the task's work.
+ *
+ * In flight is silence, not a note: callers report this array as warnings, so
+ * anything left in it — however it is worded — reaches the agent as one.
+ */
 export function computeBrandWarnings({
   hasCanvas,
   workspaceRoot = "/workspace",
@@ -58,6 +72,14 @@ export function computeBrandWarnings({
   return brandWarningsOnDisk({ hasCanvas, workspaceRoot });
 }
 
+/**
+ * The files on disk, marker ignored — the brand pass's own view of its work.
+ * Deliberately not exported: a gate that reached for this instead of
+ * `computeBrandWarnings` would warn about a card that is still generating.
+ * `cardRequired` is for a caller that is itself the brand pass: for it the
+ * placeholder is a failure, not the plain-utility default the parent's gate
+ * leaves alone.
+ */
 function brandWarningsOnDisk({
   hasCanvas,
   workspaceRoot = "/workspace",
@@ -122,12 +144,14 @@ function brandWarningsOnDisk({
     );
   }
 
+  // Games with a custom link card must also ship the 50:11 X feed card.
+  // Skip while still on the og.grok.me placeholder — that pass has not started yet.
   if (hasCanvas && cardPath !== undefined) {
     const bannerPath = join(workspaceRoot, "public/x-banner.jpg");
     if (!existsSync(bannerPath)) {
       warnings.push(
         `BRAND WARNING: this looks like a game/canvas app but ${bannerPath} is missing. `
-          + "Games need a 50:11 X feed card (1200x264 JPEG) at public/x-banner.jpg — "
+          + "Games need a 50:11 X feed card (1200\u00d7264 JPEG) at public/x-banner.jpg — "
           + `open ${skillPath} and finish the brand-asset pass.`,
       );
     } else if (statSync(bannerPath).size > MAX_CARD_BYTES) {
@@ -149,6 +173,8 @@ export function parseBrandCheckArgs(argv) {
   let placeholderOk = false;
   let root = null;
   for (let i = 0; i < argv.length; i += 1) {
+    // --game runs the checks browser-smoke.mjs derives from a real <canvas>;
+    // DOM board/word games need them too and have no canvas to detect.
     if (argv[i] === "--game") {
       game = true;
     } else if (argv[i] === "--placeholder-ok") {
@@ -174,6 +200,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exit(1);
   }
   const workspaceRoot = args.root ?? join(dirname(fileURLToPath(import.meta.url)), "..");
+  // The caller here is the brand task checking its own work: it is holding the
+  // marker (report it, but judge the assets on disk) and it owes a custom card
+  // whether or not the app draws to a canvas — unless it was launched for a
+  // plain utility that keeps the placeholder, which only it knows.
   const messages = brandWarningsOnDisk({
     hasCanvas: args.game,
     workspaceRoot,
