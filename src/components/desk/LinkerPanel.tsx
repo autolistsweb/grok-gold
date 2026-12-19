@@ -15,8 +15,8 @@ export function LinkerPanel({ status }: { status: LinkStatus | null }) {
       <div className="rounded-md border border-line bg-surface p-3">
         <h3 className="text-sm font-medium">{status ? "Linker is on this computer" : "Linker is not reachable"}</h3>
         <dl className="mt-3 grid gap-2 text-sm">
-          <Row k="MetaTrader 4" v={status?.metaquotes.mt4.found ? `Linked \u00b7 ${status.metaquotes.mt4.id}` : "Not found yet"} />
-          <Row k="MetaTrader 5" v={status?.metaquotes.mt5.found ? `Linked \u00b7 ${status.metaquotes.mt5.id}` : "Not found yet"} />
+          <Row k="MetaTrader 4" v={status?.metaquotes.mt4.found ? `Linked · ${status.metaquotes.mt4.id}` : "Not found yet"} />
+          <Row k="MetaTrader 5" v={status?.metaquotes.mt5.found ? `Linked · ${status.metaquotes.mt5.id}` : "Not found yet"} />
           <Row k="Firewall" v={status ? status.firewall.detail : "Waiting for the linker."} />
           <Row k="Terminal allow-list" v={status ? status.webRequest.detail : "The linker edits this when it finds a terminal."} />
           <Row k="Command port" v={status?.ports.ea ? "Bound on loopback" : "Not bound"} />
@@ -30,7 +30,7 @@ export function LinkerPanel({ status }: { status: LinkStatus | null }) {
           {PATH_TOKENS.map((row) => (
             <li key={row.token} className="text-sm">
               <span className="font-mono text-xs">{row.token}</span>
-              <span className="text-muted"> \u00b7 {row.note}</span>
+              <span className="text-muted"> · {row.note}</span>
             </li>
           ))}
         </ul>
@@ -46,7 +46,7 @@ export function LinkerPanel({ status }: { status: LinkStatus | null }) {
                 {route.method} :{route.port}
                 {route.path}
               </span>
-              <span className="text-muted"> \u00b7 {route.who}. {route.note}</span>
+              <span className="text-muted"> · {route.who}. {route.note}</span>
             </li>
           ))}
         </ul>
