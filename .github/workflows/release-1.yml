@@ -1,0 +1,21 @@
+name: Publish release 1
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish tag 1
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: "1"
+          name: "1"
+          make_latest: true
+          body: |
+            Download setup.bat from this repository and run it.
+            This release is the only one the installer will accept.
