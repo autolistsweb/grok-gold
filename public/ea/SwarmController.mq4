@@ -436,12 +436,18 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
       lots = AccountFreeMargin() / marginPerLot * 0.98;
    lots = MathFloor(lots / step) * step;
    if(lots < minLot) lots = minLot;
-   if(perLot > 0)
+   double riskMove = move;
+   if(perLot > 0) riskMove = 0.25 / (lots * (perLot / move));
+   if(dir > 0)
    {
-      double poundMove = 0.25 / (lots * (perLot / move));
-      tp = dir > 0 ? entry + poundMove : entry - poundMove;
+      sl = entry - riskMove;
+      tp = entry + riskMove * 4.0;
    }
-   sl = 0;
+   else
+   {
+      sl = entry + riskMove;
+      tp = entry - riskMove * 4.0;
+   }
 
    int cmd = dir > 0 ? OP_BUY : OP_SELL;
    int ticket = OrderSend(sym, cmd, lots, entry, SlippagePoints, sl, tp, "Hive:" + who, Magic, 0, clrNONE);
@@ -452,7 +458,7 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
       return false;
    }
    g_tradesToday++;
-   PostMesh("EA", "swarm", "relay", "EA sent the £0.25 scalp. A loser is closed at once. Spiders cannot send their own.");
+   PostMesh("EA", "swarm", "relay", "EA sent the order. A loser is cut at £0.25. A winner is allowed to reach £1.");
    return true;
 }
 
@@ -496,9 +502,8 @@ void ScalpMine()
       double ask = MarketInfo(sym, MODE_ASK);
       double spread = ask - bid;
       double profit = OrderProfit() + OrderSwap() + OrderCommission();
-      bool cut = profit >= 0.25;
-      if(profit < 0) cut = true;
-      if(TimeCurrent() - OrderOpenTime() >= 60 && profit >= 0) cut = true;
+      bool cut = profit >= 1.00;
+      if(TimeCurrent() - OrderOpenTime() >= 15 * 60 && profit <= 0) cut = true;
       if(!cut) continue;
       double px = (OrderType() == OP_BUY) ? bid : ask;
       OrderClose(OrderTicket(), OrderLots(), px, SlippagePoints, clrNONE);
