@@ -436,24 +436,50 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
       lots = AccountFreeMargin() / marginPerLot * 0.98;
    lots = MathFloor(lots / step) * step;
    if(lots < minLot) lots = minLot;
-   double riskMove = move;
-   if(perLot > 0) riskMove = 0.25 / (lots * (perLot / move));
+   int digits = (int)MarketInfo(sym, MODE_DIGITS);
+   double spread = ask - bid;
+   if(spread < point) spread = point;
+   double level = MathMax(MarketInfo(sym, MODE_STOPLEVEL), MarketInfo(sym, MODE_FREEZELEVEL)) * point;
+   double minDist = level + point;
+   if(minDist < 10 * point) minDist = 10 * point;
+   double unit = 0;
+   if(perLot > 0 && move > 0) unit = perLot / move;
+   double riskMove = minDist;
+   if(unit > 0 && lots > 0)
+   {
+      double wanted = 0.25 / (lots * unit);
+      if(wanted > riskMove) riskMove = wanted;
+   }
+   int cmd = dir > 0 ? OP_BUY : OP_SELL;
    if(dir > 0)
    {
-      sl = entry - riskMove;
-      tp = entry + riskMove * 4.0;
+      sl = NormalizeDouble(bid - riskMove, digits);
+      tp = NormalizeDouble(ask + MathMax(riskMove * 4.0, minDist), digits);
    }
    else
    {
-      sl = entry + riskMove;
-      tp = entry - riskMove * 4.0;
+      sl = NormalizeDouble(ask + riskMove, digits);
+      tp = NormalizeDouble(bid - MathMax(riskMove * 4.0, minDist), digits);
    }
 
-   int cmd = dir > 0 ? OP_BUY : OP_SELL;
    int ticket = OrderSend(sym, cmd, lots, entry, SlippagePoints, sl, tp, "Hive:" + who, Magic, 0, clrNONE);
+   if(ticket < 0 && GetLastError() == 130)
+   {
+      if(dir > 0)
+      {
+         sl = NormalizeDouble(bid - (spread + riskMove), digits);
+         tp = NormalizeDouble(ask + (spread + riskMove) * 4.0, digits);
+      }
+      else
+      {
+         sl = NormalizeDouble(ask + (spread + riskMove), digits);
+         tp = NormalizeDouble(bid - (spread + riskMove) * 4.0, digits);
+      }
+      ticket = OrderSend(sym, cmd, lots, entry, SlippagePoints, sl, tp, "Hive:" + who, Magic, 0, clrNONE);
+   }
    if(ticket < 0)
    {
-      Print("Hive OrderSend failed ", GetLastError());
+      Print("Hive OrderSend failed ", GetLastError(), " spread ", DoubleToString(spread, digits), " sl ", DoubleToString(sl, digits), " tp ", DoubleToString(tp, digits));
       PostMesh("EA", "swarm", "leash", "Broker refused the order. Spiders were not given a retry.");
       return false;
    }
