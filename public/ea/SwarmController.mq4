@@ -180,7 +180,7 @@ void PostMesh(string from, string to, string kind, string text)
    if(code == -1 && GetLastError() == 4060 && !g_warnedWeb)
    {
       g_warnedWeb = true;
-      Comment("Allow ", g_host, " under Tools, Options, Expert Advisors. The linker also tries to write that list.");
+      Comment("MetaTrader blocked ", g_host, ". Orders do not use this link. Allow it only if you want the desk to see the notes.");
    }
 }
 
@@ -419,21 +419,28 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
    double move = MathMax((ask - bid) * 2.0, 10 * point);
    double tickVal = MarketInfo(sym, MODE_TICKVALUE);
    double tickSize = MarketInfo(sym, MODE_TICKSIZE);
-   if(tickVal <= 0 || tickSize <= 0) return false;
-   double perLot = (move / tickSize) * tickVal;
-   if(perLot <= 0) return false;
-   double lots = 0.25 / perLot;
+   double minLot = MarketInfo(sym, MODE_MINLOT);
+   double step = MarketInfo(sym, MODE_LOTSTEP);
+   if(minLot <= 0) minLot = 0.01;
+   if(step <= 0) step = 0.01;
+   double lots = minLot;
+   double perLot = 0;
+   if(tickVal > 0 && tickSize > 0)
+   {
+      perLot = (move / tickSize) * tickVal;
+      if(perLot > 0) lots = 0.25 / perLot;
+   }
+   else Print("Hive has no tick value on ", sym, ". Sending the minimum lot.");
    double marginPerLot = MarketInfo(sym, MODE_MARGINREQUIRED);
    if(marginPerLot > 0 && lots * marginPerLot > AccountFreeMargin())
       lots = AccountFreeMargin() / marginPerLot * 0.98;
-   if(lots * perLot < 0.20) return false;
-   double minLot = MarketInfo(sym, MODE_MINLOT);
-   double step = MarketInfo(sym, MODE_LOTSTEP);
-   if(step <= 0) step = 0.01;
    lots = MathFloor(lots / step) * step;
-   if(lots < minLot) return false;
-   double poundMove = 0.25 / (lots * (perLot / move));
-   tp = dir > 0 ? entry + poundMove : entry - poundMove;
+   if(lots < minLot) lots = minLot;
+   if(perLot > 0)
+   {
+      double poundMove = 0.25 / (lots * (perLot / move));
+      tp = dir > 0 ? entry + poundMove : entry - poundMove;
+   }
    sl = 0;
 
    int cmd = dir > 0 ? OP_BUY : OP_SELL;
