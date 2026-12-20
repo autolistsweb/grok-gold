@@ -8,7 +8,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Hive Controller"
 #property strict
-#property version   "1.10"
+#property version   "1.11"
 #property description "EA owns every order. Spiders only talk through it."
 
 input bool   LiveApproved       = false;
@@ -83,42 +83,64 @@ void ReadLink()
    FileClose(fh);
 }
 
-string ResolveSymbol(string preferred)
+string Bare(string sym)
 {
-   string names[4];
-   names[0] = preferred;
-   bool oil = (preferred == "USOil" || preferred == "USOIL" || preferred == "WTI" || preferred == "XTIUSD");
-   if(oil)
+   string s = sym;
+   StringToUpper(s);
+   int n = StringLen(s);
+   if(n > 6 && StringGetCharacter(s, n - 1) == 'M')
+      s = StringSubstr(s, 0, n - 1);
+   return s;
+}
+
+bool IsGold(string sym)
+{
+   string s = Bare(sym);
+   return StringFind(s, "XAU") == 0 || s == "GOLD";
+}
+
+bool IsOil(string sym)
+{
+   string s = Bare(sym);
+   return StringFind(s, "OIL") >= 0 || s == "WTI" || s == "XTIUSD" || s == "CL";
+}
+
+bool IsPair(string sym)
+{
+   string s = Bare(sym);
+   if(StringLen(s) != 6) return false;
+   for(int i = 0; i < 6; i++)
    {
-      names[1] = "USOil";
-      names[2] = "USOIL";
-      names[3] = "WTI";
+      int c = StringGetCharacter(s, i);
+      if(c < 'A' || c > 'Z') return false;
    }
-   else
-   {
-      names[1] = "XAUUSD";
-      names[2] = "GOLD";
-      names[3] = "XAUUSDm";
-   }
-   for(int i = 0; i < 4; i++)
-   {
-      if(StringLen(names[i]) == 0) continue;
-      double bid = MarketInfo(names[i], MODE_BID);
-      if(bid > 0) return names[i];
-   }
-   return preferred;
+   return true;
+}
+
+bool AllowedBook(string sym)
+{
+   return IsGold(sym) || IsOil(sym) || IsPair(sym);
+}
+
+bool SameBook(string a, string b)
+{
+   if(a == b) return true;
+   if(IsGold(a) && IsGold(b)) return true;
+   if(IsOil(a) && IsOil(b)) return true;
+   return Bare(a) == Bare(b);
 }
 
 bool Wanted(string sym)
 {
-   return sym == ResolveSymbol(OnlySymbol);
+   return AllowedBook(sym);
 }
 
 void PublishQuotes()
 {
    int fh = FileOpen(QuoteFile, FILE_WRITE | FILE_CSV | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
-   string only = ResolveSymbol(OnlySymbol);
+   string only = Symbol();
+   if(!AllowedBook(only)) return;
    WriteQuote(fh, only);
    FileClose(fh);
 }
@@ -258,16 +280,11 @@ void OnTick()
    if(DrawdownHit()) return;
    ScalpMine();
    if(!IsLondon()) return;
-   if(AccountCurrency() != "GBP")
-   {
-      Comment("Hive scalps pounds on the London session. This account is ", AccountCurrency(), ". No order.");
-      return;
-   }
    if(!OnBar()) return;
    string sym = Symbol();
    if(!Wanted(sym))
    {
-      Comment("Hive EA is attached to a book it will not trade. Use gold or US oil.");
+      Comment("This chart is ", sym, ". Hive trades XAUUSD, USOIL, and currency pairs. Account currency is ", AccountCurrency(), ".");
       return;
    }
    RunSpiders(sym);
@@ -322,7 +339,7 @@ bool ReadIntent(string sym, int &dir, double &sl, double &tp, double &score, str
    string spider = FileReadString(fh);
    FileClose(fh);
    FileDelete(OrderFile);
-   if(fileSym != sym && !(fileSym == "XAUUSD" && StringFind(sym, "XAU") == 0) && !(fileSym == "USOil" && (StringFind(sym, "OIL") >= 0 || StringFind(sym, "WTI") >= 0)))
+   if(!SameBook(fileSym, sym))
       return false;
    dir = (int)StringToInteger(dirS);
    sl = StringToDouble(slS);
