@@ -140,8 +140,7 @@ void PublishQuotes()
    int fh = FileOpen(QuoteFile, FILE_WRITE | FILE_CSV | FILE_ANSI);
    if(fh == INVALID_HANDLE) return;
    string only = Symbol();
-   if(!AllowedBook(only)) return;
-   WriteQuote(fh, only);
+   if(AllowedBook(only)) WriteQuote(fh, only);
    FileClose(fh);
 }
 
