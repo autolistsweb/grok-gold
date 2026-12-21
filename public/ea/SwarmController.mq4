@@ -30,6 +30,8 @@ double g_dayStart = 0;
 int    g_dayKey = -1;
 int    g_tradesToday = 0;
 double g_peak = 0;
+double g_trail = 0;
+int    g_trailTicket = -1;
 bool   g_halt = false;
 datetime g_lastBar = 0;
 string g_lastOrder = "";
@@ -316,11 +318,8 @@ void ConsiderOrder(string sym)
    double score = 0;
    string who = "";
    string signature = "";
-   if(!ReadIntent(sym, dir, sl, tp, score, who, signature))
-   {
-      if(!PickLocal(dir, sl, tp, score, who)) return;
-      signature = "local-" + (string)g_lastBar + "-" + who;
-   }
+   if(!PickLocal(dir, sl, tp, score, who)) return;
+   signature = "candle-" + (string)g_lastBar + "-" + who;
    if(signature == g_lastOrder) return;
    if(score < 64 || dir == 0) return;
    if(Execute(sym, dir, sl, tp, who)) g_lastOrder = signature;
@@ -414,9 +413,22 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
    double point = MarketInfo(sym, MODE_POINT);
    double ask = MarketInfo(sym, MODE_ASK);
    double bid = MarketInfo(sym, MODE_BID);
-   if(point <= 0 || ask <= 0 || bid <= 0) return false;
+   if(point <= 0 || ask <= 0 || bid <= 0 || dir == 0) return false;
+   int digits = (int)MarketInfo(sym, MODE_DIGITS);
+   double spread = ask - bid;
+   if(spread < point) spread = point;
+   double level = MathMax(MarketInfo(sym, MODE_STOPLEVEL), MarketInfo(sym, MODE_FREEZELEVEL)) * point;
+   double minDist = MathMax(level, spread) + point;
    double entry = dir > 0 ? ask : bid;
-   double move = MathMax((ask - bid) * 2.0, 10 * point);
+   sl = NormalizeDouble(sl, digits);
+   tp = 0;
+   double riskDist = dir > 0 ? entry - sl : sl - entry;
+   if(riskDist < minDist)
+   {
+      Print("Hive skipped ", who, ". The candle stop is inside the spread.");
+      return false;
+   }
+
    double tickVal = MarketInfo(sym, MODE_TICKVALUE);
    double tickSize = MarketInfo(sym, MODE_TICKSIZE);
    double minLot = MarketInfo(sym, MODE_MINLOT);
@@ -424,67 +436,32 @@ bool Execute(string sym, int dir, double sl, double tp, string who)
    if(minLot <= 0) minLot = 0.01;
    if(step <= 0) step = 0.01;
    double lots = minLot;
-   double perLot = 0;
-   if(tickVal > 0 && tickSize > 0)
+   if(tickVal > 0 && tickSize > 0 && riskDist > 0)
    {
-      perLot = (move / tickSize) * tickVal;
-      if(perLot > 0) lots = 0.25 / perLot;
+      double riskMoney = AccountEquity() * RiskPercent / 100.0;
+      if(riskMoney <= 0) riskMoney = AccountEquity() * 0.01;
+      lots = riskMoney / (riskDist * (tickVal / tickSize));
    }
-   else Print("Hive has no tick value on ", sym, ". Sending the minimum lot.");
    double marginPerLot = MarketInfo(sym, MODE_MARGINREQUIRED);
    if(marginPerLot > 0 && lots * marginPerLot > AccountFreeMargin())
       lots = AccountFreeMargin() / marginPerLot * 0.98;
    lots = MathFloor(lots / step) * step;
    if(lots < minLot) lots = minLot;
-   int digits = (int)MarketInfo(sym, MODE_DIGITS);
-   double spread = ask - bid;
-   if(spread < point) spread = point;
-   double level = MathMax(MarketInfo(sym, MODE_STOPLEVEL), MarketInfo(sym, MODE_FREEZELEVEL)) * point;
-   double minDist = level + point;
-   if(minDist < 10 * point) minDist = 10 * point;
-   double unit = 0;
-   if(perLot > 0 && move > 0) unit = perLot / move;
-   double riskMove = minDist;
-   if(unit > 0 && lots > 0)
-   {
-      double wanted = 0.25 / (lots * unit);
-      if(wanted > riskMove) riskMove = wanted;
-   }
-   int cmd = dir > 0 ? OP_BUY : OP_SELL;
-   if(dir > 0)
-   {
-      sl = NormalizeDouble(bid - riskMove, digits);
-      tp = NormalizeDouble(ask + MathMax(riskMove * 4.0, minDist), digits);
-   }
-   else
-   {
-      sl = NormalizeDouble(ask + riskMove, digits);
-      tp = NormalizeDouble(bid - MathMax(riskMove * 4.0, minDist), digits);
-   }
 
+   int cmd = dir > 0 ? OP_BUY : OP_SELL;
    int ticket = OrderSend(sym, cmd, lots, entry, SlippagePoints, sl, tp, "Hive:" + who, Magic, 0, clrNONE);
    if(ticket < 0 && GetLastError() == 130)
    {
-      if(dir > 0)
-      {
-         sl = NormalizeDouble(bid - (spread + riskMove), digits);
-         tp = NormalizeDouble(ask + (spread + riskMove) * 4.0, digits);
-      }
-      else
-      {
-         sl = NormalizeDouble(ask + (spread + riskMove), digits);
-         tp = NormalizeDouble(bid - (spread + riskMove) * 4.0, digits);
-      }
+      if(dir > 0) sl = NormalizeDouble(bid - (riskDist + spread), digits);
+      else sl = NormalizeDouble(ask + (riskDist + spread), digits);
       ticket = OrderSend(sym, cmd, lots, entry, SlippagePoints, sl, tp, "Hive:" + who, Magic, 0, clrNONE);
    }
    if(ticket < 0)
    {
-      Print("Hive OrderSend failed ", GetLastError(), " spread ", DoubleToString(spread, digits), " sl ", DoubleToString(sl, digits), " tp ", DoubleToString(tp, digits));
-      PostMesh("EA", "swarm", "leash", "Broker refused the order. Spiders were not given a retry.");
+      Print("Hive OrderSend failed ", GetLastError(), " sl ", DoubleToString(sl, digits), " tp ", DoubleToString(tp, digits));
       return false;
    }
    g_tradesToday++;
-   PostMesh("EA", "swarm", "relay", "EA sent the order. A loser is cut at £0.25. A winner is allowed to reach £1.");
    return true;
 }
 
@@ -517,21 +494,33 @@ void ScalpMine()
    if(!IsLondon())
    {
       CloseMine();
+      g_trailTicket = -1;
       return;
    }
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) continue;
       if(OrderMagicNumber() != Magic) continue;
-      string sym = OrderSymbol();
-      double bid = MarketInfo(sym, MODE_BID);
-      double ask = MarketInfo(sym, MODE_ASK);
-      double spread = ask - bid;
-      double profit = OrderProfit() + OrderSwap() + OrderCommission();
-      bool cut = profit >= 1.00;
-      if(TimeCurrent() - OrderOpenTime() >= 15 * 60 && profit <= 0) cut = true;
-      if(!cut) continue;
-      double px = (OrderType() == OP_BUY) ? bid : ask;
-      OrderClose(OrderTicket(), OrderLots(), px, SlippagePoints, clrNONE);
+      double bid = MarketInfo(OrderSymbol(), MODE_BID);
+      double ask = MarketInfo(OrderSymbol(), MODE_ASK);
+      bool buy = OrderType() == OP_BUY;
+      double px = buy ? bid : ask;
+      if(OrderTicket() != g_trailTicket)
+      {
+         g_trailTicket = OrderTicket();
+         g_trail = px;
+      }
+      if(buy)
+      {
+         if(px > g_trail) g_trail = px;
+         if(g_trail > OrderOpenPrice() && px < g_trail)
+            OrderClose(OrderTicket(), OrderLots(), bid, SlippagePoints, clrNONE);
+      }
+      else
+      {
+         if(px < g_trail) g_trail = px;
+         if(g_trail < OrderOpenPrice() && px > g_trail)
+            OrderClose(OrderTicket(), OrderLots(), ask, SlippagePoints, clrNONE);
+      }
    }
 }
