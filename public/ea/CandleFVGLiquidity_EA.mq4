@@ -69,6 +69,8 @@ double         g_stop = 0;
 double         g_target = 0;
 double         g_entry = 0;
 bool           g_armed = false;
+int            g_lossBuy = 0;
+int            g_lossSell = 0;
 
 double PipSize()
 {
@@ -313,13 +315,25 @@ bool GenerateSignal(int shift, bool &isBuy, double &entry, double &sl, double &t
 
    bool buyOk = rising && (fvgBuy || liqBuy);
    bool sellOk = falling && (fvgSell || liqSell);
+   if(falling && g_lossBuy >= 2) g_lossBuy = 0;
+   if(rising && g_lossSell >= 2) g_lossSell = 0;
+   if(g_lossBuy >= 2) buyOk = false;
+   if(g_lossSell >= 2) sellOk = false;
    if(RequireFVGTouch && fvgCount > 0) { buyOk = buyOk && fvgBuy; sellOk = sellOk && fvgSell; }
    if(RequireLiquidityTouch && liqCount > 0) { buyOk = buyOk && liqBuy; sellOk = sellOk && liqSell; }
    if(!buyOk && !sellOk) return(false);
 
    isBuy = buyOk;
    entry = isBuy ? Ask : Bid;
-   double dist = MathMax(StopDistance(), High[shift] - Low[shift]);
+   double range = 0;
+   int counted = 0;
+   for(int i = shift; i < shift + 8 && i < Bars; i++)
+   {
+      range += High[i] - Low[i];
+      counted++;
+   }
+   if(counted > 0) range /= counted;
+   double dist = MathMax(StopDistance(), range);
    if(Bid > 100.0 && dist < 8.0) dist = 8.0;
    double target = dist * 2.0;
    if(isBuy) { sl = entry - dist; tp = entry + target; }
@@ -376,9 +390,23 @@ void CloseAtMarket()
    {
       if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) continue;
       if(OrderMagicNumber() != MagicNumber || OrderSymbol() != Symbol()) continue;
-      double price = OrderType() == OP_BUY ? Bid : Ask;
+      bool buy = OrderType() == OP_BUY;
+      double openPrice = OrderOpenPrice();
+      double price = buy ? Bid : Ask;
+      bool lost = buy ? (price < openPrice) : (price > openPrice);
       if(!OrderClose(OrderTicket(), OrderLots(), price, 30, clrNONE))
          Print("OrderClose failed ", GetLastError());
+      else if(lost)
+      {
+         if(buy) g_lossBuy++; else g_lossSell++;
+         g_coolUntil = Time[0] + Period() * 60 * 12;
+         if(g_lossBuy >= 2 || g_lossSell >= 2)
+            Print("Two losses. That direction waits for the trend to turn.");
+      }
+      else
+      {
+         if(buy) g_lossBuy = 0; else g_lossSell = 0;
+      }
    }
    g_stop = 0;
    g_target = 0;
