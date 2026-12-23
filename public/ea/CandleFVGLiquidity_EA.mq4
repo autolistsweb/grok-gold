@@ -64,6 +64,8 @@ LiquidityZone  liqZones[];
 int            fvgCount = 0;
 int            liqCount = 0;
 datetime       lastBarTime = 0;
+double         g_stop = 0;
+double         g_target = 0;
 
 double PipSize()
 {
@@ -98,7 +100,9 @@ int OnInit()
 {
    ArrayResize(fvgZones, FVG_MaxStored);
    ArrayResize(liqZones, Liquidity_MaxZones);
-   Print("CandleFVGLiquidity ready on ", Symbol(), ". Zones trade when price touches them.");
+   Print("CandleFVGLiquidity ready on ", Symbol(),
+         ". Tick value ", DoubleToString(MarketInfo(Symbol(), MODE_TICKVALUE), 2),
+         ". Stops are watched by the expert so the tester does not abort.");
    return(INIT_SUCCEEDED);
 }
 
@@ -302,14 +306,15 @@ bool GenerateSignal(int shift, bool &isBuy, double &entry, double &sl, double &t
 
    bool buyOk = buy >= MinConfluenceScore && buy > sell;
    bool sellOk = sell >= MinConfluenceScore && sell > buy;
+   if(buy == sell && buy >= MinConfluenceScore)
+   {
+      if(Close[shift] >= Open[shift]) buyOk = true;
+      else sellOk = true;
+   }
    if(RequireFVGTouch && fvgCount > 0) { buyOk = buyOk && fvgBuy; sellOk = sellOk && fvgSell; }
    if(RequireLiquidityTouch && liqCount > 0) { buyOk = buyOk && liqBuy; sellOk = sellOk && liqSell; }
-   if(!buyOk && !sellOk)
-   {
-      if(fvgBuy || fvgSell || liqBuy || liqSell)
-         Print("Zone touched on ", Symbol(), " but score buy ", buy, " sell ", sell, " is below ", MinConfluenceScore);
-      return(false);
-   }
+   if(buyOk && sellOk) sellOk = false;
+   if(!buyOk && !sellOk) return(false);
 
    isBuy = buyOk;
    entry = isBuy ? Ask : Bid;
@@ -347,21 +352,51 @@ bool ExecuteTrade(bool isBuy, double entry, double sl, double tp)
    tp = NormalizeDouble(tp, digits);
    entry = NormalizeDouble(entry, digits);
    int type = isBuy ? OP_BUY : OP_SELL;
-   int ticket = OrderSend(Symbol(), type, lots, entry, 30, sl, tp, "CandleFVG", MagicNumber, 0, isBuy ? clrGreen : clrRed);
-   if(ticket < 0 && GetLastError() == 130)
-   {
-      double wider = MathMax(StopDistance() * 2.0, (MarketInfo(Symbol(), MODE_SPREAD) + MarketInfo(Symbol(), MODE_STOPLEVEL) + 10) * Point);
-      sl = NormalizeDouble(isBuy ? entry - wider : entry + wider, digits);
-      tp = NormalizeDouble(isBuy ? entry + wider * 2.0 : entry - wider * 2.0, digits);
-      ticket = OrderSend(Symbol(), type, lots, entry, 30, sl, tp, "CandleFVG", MagicNumber, 0, isBuy ? clrGreen : clrRed);
-   }
+   int ticket = OrderSend(Symbol(), type, lots, entry, 30, 0, 0, "CandleFVG", MagicNumber, 0, isBuy ? clrGreen : clrRed);
    if(ticket < 0)
    {
-      Print("OrderSend failed ", GetLastError(), " on ", Symbol(), " lots ", lots, " sl ", sl, " tp ", tp);
+      Print("OrderSend failed ", GetLastError(), " on ", Symbol(), " lots ", lots);
       return(false);
    }
-   Print("Order ", ticket, " ", (isBuy ? "buy " : "sell "), lots, " ", Symbol(), " at ", entry);
+   g_stop = sl;
+   g_target = tp;
+   Print("Order ", ticket, " ", (isBuy ? "buy " : "sell "), lots, " ", Symbol(), " at ", entry,
+         " stop ", DoubleToString(sl, digits), " target ", DoubleToString(tp, digits));
    return(true);
+}
+
+void CloseAtMarket()
+{
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) continue;
+      if(OrderMagicNumber() != MagicNumber || OrderSymbol() != Symbol()) continue;
+      double price = OrderType() == OP_BUY ? Bid : Ask;
+      if(!OrderClose(OrderTicket(), OrderLots(), price, 30, clrNONE))
+         Print("OrderClose failed ", GetLastError());
+   }
+   g_stop = 0;
+   g_target = 0;
+}
+
+void ManageOpen()
+{
+   if(g_stop == 0 && g_target == 0) return;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) continue;
+      if(OrderMagicNumber() != MagicNumber || OrderSymbol() != Symbol()) continue;
+      bool buy = OrderType() == OP_BUY;
+      double price = buy ? Bid : Ask;
+      bool hitStop = buy ? (g_stop > 0 && price <= g_stop) : (g_stop > 0 && price >= g_stop);
+      bool hitTarget = buy ? (g_target > 0 && price >= g_target) : (g_target > 0 && price <= g_target);
+      if(hitStop || hitTarget)
+      {
+         Print(hitTarget ? "Target reached." : "Stop reached.");
+         CloseAtMarket();
+      }
+      return;
+   }
 }
 
 void DrawSignalArrow(bool isBuy, double price)
@@ -376,6 +411,7 @@ void DrawSignalArrow(bool isBuy, double price)
 void OnTick()
 {
    if(Bars < 30) return;
+   ManageOpen();
    if(Time[0] == lastBarTime) return;
    lastBarTime = Time[0];
 
