@@ -64,8 +64,11 @@ LiquidityZone  liqZones[];
 int            fvgCount = 0;
 int            liqCount = 0;
 datetime       lastBarTime = 0;
+datetime       g_coolUntil = 0;
 double         g_stop = 0;
 double         g_target = 0;
+double         g_entry = 0;
+bool           g_armed = false;
 
 double PipSize()
 {
@@ -217,6 +220,16 @@ bool TouchedFVG(bool wantBull, int shift)
    return(false);
 }
 
+void ConsumeFVG(bool wantBull, int shift)
+{
+   for(int i = 0; i < fvgCount; i++)
+   {
+      if(!fvgZones[i].active || fvgZones[i].isBullish != wantBull) continue;
+      if(!PriceInZone(fvgZones[i].top, fvgZones[i].bottom, shift)) continue;
+      fvgZones[i].active = false;
+   }
+}
+
 void DetectLiquidity(int shift)
 {
    if(shift < 1 || shift + Liquidity_Lookback >= Bars || liqCount >= Liquidity_MaxZones) return;
@@ -289,38 +302,26 @@ bool TouchedLiquidity(bool wantSupport, int shift)
 
 bool GenerateSignal(int shift, bool &isBuy, double &entry, double &sl, double &tp)
 {
-   if(shift < 1 || shift >= Bars || IsDoji(shift)) return(false);
+   if(shift < 4 || shift >= Bars || IsDoji(shift)) return(false);
+   if(Time[0] < g_coolUntil) return(false);
+   bool rising = Close[shift] > Close[shift + 3];
+   bool falling = Close[shift] < Close[shift + 3];
    bool fvgBuy = EnableFVG && TouchedFVG(true, shift);
    bool fvgSell = EnableFVG && TouchedFVG(false, shift);
    bool liqBuy = EnableLiquidity && TouchedLiquidity(true, shift);
    bool liqSell = EnableLiquidity && TouchedLiquidity(false, shift);
 
-   int buy = 0;
-   int sell = 0;
-   if(fvgBuy) buy += 2;
-   if(fvgSell) sell += 2;
-   if(liqBuy) buy += 2;
-   if(liqSell) sell += 2;
-   if(BullEngulf(shift) || Hammer(shift)) buy++;
-   if(BearEngulf(shift) || Star(shift)) sell++;
-
-   bool buyOk = buy >= MinConfluenceScore && buy > sell;
-   bool sellOk = sell >= MinConfluenceScore && sell > buy;
-   if(buy == sell && buy >= MinConfluenceScore)
-   {
-      if(Close[shift] >= Open[shift]) buyOk = true;
-      else sellOk = true;
-   }
+   bool buyOk = rising && (fvgBuy || liqBuy);
+   bool sellOk = falling && (fvgSell || liqSell);
    if(RequireFVGTouch && fvgCount > 0) { buyOk = buyOk && fvgBuy; sellOk = sellOk && fvgSell; }
    if(RequireLiquidityTouch && liqCount > 0) { buyOk = buyOk && liqBuy; sellOk = sellOk && liqSell; }
-   if(buyOk && sellOk) sellOk = false;
    if(!buyOk && !sellOk) return(false);
 
    isBuy = buyOk;
    entry = isBuy ? Ask : Bid;
-   double dist = StopDistance();
-   double target = TakeProfit_Pips * PipSize();
-   if(target < dist) target = dist * 2.0;
+   double dist = MathMax(StopDistance(), High[shift] - Low[shift]);
+   if(Bid > 100.0 && dist < 8.0) dist = 8.0;
+   double target = dist * 2.0;
    if(isBuy) { sl = entry - dist; tp = entry + target; }
    else { sl = entry + dist; tp = entry - target; }
    return(true);
@@ -360,6 +361,10 @@ bool ExecuteTrade(bool isBuy, double entry, double sl, double tp)
    }
    g_stop = sl;
    g_target = tp;
+   g_entry = entry;
+   g_armed = false;
+   g_coolUntil = Time[0] + Period() * 60 * 4;
+   ConsumeFVG(isBuy, 1);
    Print("Order ", ticket, " ", (isBuy ? "buy " : "sell "), lots, " ", Symbol(), " at ", entry,
          " stop ", DoubleToString(sl, digits), " target ", DoubleToString(tp, digits));
    return(true);
@@ -377,6 +382,8 @@ void CloseAtMarket()
    }
    g_stop = 0;
    g_target = 0;
+   g_entry = 0;
+   g_armed = false;
 }
 
 void ManageOpen()
@@ -388,6 +395,13 @@ void ManageOpen()
       if(OrderMagicNumber() != MagicNumber || OrderSymbol() != Symbol()) continue;
       bool buy = OrderType() == OP_BUY;
       double price = buy ? Bid : Ask;
+      double favor = buy ? price - g_entry : g_entry - price;
+      if(!g_armed && g_entry > 0 && favor >= MathAbs(g_entry - g_stop))
+      {
+         g_stop = g_entry;
+         g_armed = true;
+         Print("Stop moved to the entry.");
+      }
       bool hitStop = buy ? (g_stop > 0 && price <= g_stop) : (g_stop > 0 && price >= g_stop);
       bool hitTarget = buy ? (g_target > 0 && price >= g_target) : (g_target > 0 && price <= g_target);
       if(hitStop || hitTarget)
