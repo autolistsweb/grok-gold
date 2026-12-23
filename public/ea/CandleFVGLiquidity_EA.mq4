@@ -73,10 +73,14 @@ double PipSize()
 
 double StopDistance()
 {
+   double spread = MarketInfo(Symbol(), MODE_SPREAD) * Point;
    double level = MarketInfo(Symbol(), MODE_STOPLEVEL) * Point;
-   double dist = StopLoss_Pips * PipSize();
-   if(dist < level) dist = level;
-   if(dist < Point) dist = Point;
+   double unit = PipSize();
+   if(Bid > 100.0) unit = Point * 10.0;
+   double dist = StopLoss_Pips * unit;
+   double floor = spread + level + (5 * Point);
+   if(Bid > 100.0 && floor < 2.0) floor = 2.0;
+   if(dist < floor) dist = floor;
    return(dist);
 }
 
@@ -289,12 +293,12 @@ bool GenerateSignal(int shift, bool &isBuy, double &entry, double &sl, double &t
 
    int buy = 0;
    int sell = 0;
-   if(fvgBuy) buy++;
-   if(fvgSell) sell++;
-   if(liqBuy) buy++;
-   if(liqSell) sell++;
-   if(BullEngulf(shift) || Hammer(shift) || Close[shift] > Open[shift]) buy++;
-   if(BearEngulf(shift) || Star(shift) || Close[shift] < Open[shift]) sell++;
+   if(fvgBuy) buy += 2;
+   if(fvgSell) sell += 2;
+   if(liqBuy) buy += 2;
+   if(liqSell) sell += 2;
+   if(BullEngulf(shift) || Hammer(shift)) buy++;
+   if(BearEngulf(shift) || Star(shift)) sell++;
 
    bool buyOk = buy >= MinConfluenceScore && buy > sell;
    bool sellOk = sell >= MinConfluenceScore && sell > buy;
@@ -344,6 +348,13 @@ bool ExecuteTrade(bool isBuy, double entry, double sl, double tp)
    entry = NormalizeDouble(entry, digits);
    int type = isBuy ? OP_BUY : OP_SELL;
    int ticket = OrderSend(Symbol(), type, lots, entry, 30, sl, tp, "CandleFVG", MagicNumber, 0, isBuy ? clrGreen : clrRed);
+   if(ticket < 0 && GetLastError() == 130)
+   {
+      double wider = MathMax(StopDistance() * 2.0, (MarketInfo(Symbol(), MODE_SPREAD) + MarketInfo(Symbol(), MODE_STOPLEVEL) + 10) * Point);
+      sl = NormalizeDouble(isBuy ? entry - wider : entry + wider, digits);
+      tp = NormalizeDouble(isBuy ? entry + wider * 2.0 : entry - wider * 2.0, digits);
+      ticket = OrderSend(Symbol(), type, lots, entry, 30, sl, tp, "CandleFVG", MagicNumber, 0, isBuy ? clrGreen : clrRed);
+   }
    if(ticket < 0)
    {
       Print("OrderSend failed ", GetLastError(), " on ", Symbol(), " lots ", lots, " sl ", sl, " tp ", tp);
