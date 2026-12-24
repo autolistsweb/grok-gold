@@ -422,7 +422,7 @@ void ManageOpen()
       if(!OrderSelect(i, SELECT_BY_POS, MODE_TRADES)) continue;
       if(OrderMagicNumber() != MagicNumber || OrderSymbol() != Symbol()) continue;
       bool buy = OrderType() == OP_BUY;
-      double price = buy ? Bid : Ask;
+      double price = Close[1];
       double favor = buy ? price - g_entry : g_entry - price;
       if(!g_armed && g_entry > 0 && favor >= MathAbs(g_entry - g_stop))
       {
@@ -453,9 +453,9 @@ void DrawSignalArrow(bool isBuy, double price)
 void OnTick()
 {
    if(Bars < 30) return;
-   ManageOpen();
    if(Time[0] == lastBarTime) return;
    lastBarTime = Time[0];
+   ManageOpen();
 
    int shift = 1;
    if(EnableFVG)
